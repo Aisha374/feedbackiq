@@ -10,7 +10,7 @@ const app = express();
 import rateLimit from "express-rate-limit";
 
 app.set("trust proxy", 1); // Render puts a proxy in front of your app
-app.use("/api", rateLimit({ windowMs: 15 * 60 * 1000, limit: 100 }));
+app.use("/api", rateLimit({ windowMs: 15 * 60 * 1000, limit: 1000 }));
 app.use(cors());
 app.use(express.json());
 
