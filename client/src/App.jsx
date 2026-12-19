@@ -29,7 +29,27 @@ function initials(name) {
     .join("");
 }
 
+// Shows the teacher photo; falls back to initials if there is no photo or it fails to load
+function Avatar({ name, photoUrl }) {
+  const [failed, setFailed] = useState(false);
+  if (photoUrl && !failed) {
+    return (
+      <img className="avatar" src={photoUrl} alt={name} onError={() => setFailed(true)} />
+    );
+  }
+  return <div className="avatar">{initials(name)}</div>;
+}
+
+function getSavedTheme() {
+  try {
+    return localStorage.getItem("theme") === "dark" ? "dark" : "light";
+  } catch {
+    return "light";
+  }
+}
+
 export default function App() {
+  const [theme, setTheme] = useState(getSavedTheme);
   const [classCode, setClassCode] = useState("");
   const [rollNo, setRollNo] = useState("");
   const [signedIn, setSignedIn] = useState(false);
@@ -40,9 +60,35 @@ export default function App() {
   const [comment, setComment] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState(""); // NEW
+  const [notice, setNotice] = useState("");
+  const [search, setSearch] = useState("");
 
-  // NEW: hide the success message after 4 seconds
+  const visibleTeachers = teachers.filter((t) =>
+    t.teacher.toLowerCase().includes(search.trim().toLowerCase())
+  );
+
+  // apply and remember the theme
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    try {
+      localStorage.setItem("theme", theme);
+    } catch {
+      // storage can be blocked; the theme still works for this visit
+    }
+  }, [theme]);
+
+  function toggleTheme() {
+    setTheme((t) => (t === "dark" ? "light" : "dark"));
+  }
+
+  useEffect(() => {
+    document.title = !signedIn
+      ? "Anonymous Teacher Feedback | FeedbackIQ"
+      : selected
+      ? `Feedback for ${selected.teacher} | FeedbackIQ`
+      : "Your teachers | FeedbackIQ";
+  }, [signedIn, selected]);
+
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(""), 4000);
@@ -58,16 +104,19 @@ export default function App() {
         classCode: classCode.trim(),
         rollNo: rollNo.trim(),
       });
-      const res = await fetch("/api/feedback/assignments");
-      const list = await res.json();
+      const list = await post("/api/feedback/assignments", {
+        classCode: classCode.trim(),
+      });
       setTeachers(
         list.map((a) => ({
           id: a.id ?? a.assignment_id,
           teacher: a.teacher ?? a.teacher_name ?? "",
           subject: a.subject ?? a.subject_name ?? "",
+          photoUrl: a.photoUrl || "",
         }))
       );
       setDone(ids);
+      setSearch("");
       setSignedIn(true);
     } catch (err) {
       setError(err.message);
@@ -81,8 +130,9 @@ export default function App() {
     setRollNo("");
     setSelected(null);
     setDone([]);
+    setSearch("");
     setError("");
-    setNotice(""); // NEW
+    setNotice("");
   }
 
   function openForm(t) {
@@ -90,7 +140,7 @@ export default function App() {
     setRatings({});
     setComment("");
     setError("");
-    setNotice(""); // NEW
+    setNotice("");
   }
 
   async function submit(e) {
@@ -110,9 +160,9 @@ export default function App() {
         comment: comment.trim(),
       });
       setDone((d) => [...d, selected.id]);
-      setNotice(`Feedback for ${selected.teacher} was submitted. Thank you!`); // NEW
+      setNotice(`Feedback for ${selected.teacher} was submitted. Thank you!`);
       setSelected(null);
-      window.scrollTo({ top: 0, behavior: "smooth" }); // NEW
+      window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (err) {
       setError(err.message);
     } finally {
@@ -122,8 +172,21 @@ export default function App() {
 
   return (
     <main className="page">
-      <h1>Teacher Feedback</h1>
-      <p className="muted">Anonymous. Rate each teacher once.</p>
+      <div className="topbar">
+        <div>
+          <h1>Teacher Feedback</h1>
+          <p className="muted">Anonymous. Rate each teacher once.</p>
+        </div>
+        <button
+          type="button"
+          className="theme-toggle"
+          onClick={toggleTheme}
+          aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+          title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+        >
+          {theme === "dark" ? "🌙" : "☀️"}
+        </button>
+      </div>
 
       {!signedIn && (
         <form className="card" onSubmit={signIn}>
@@ -150,7 +213,6 @@ export default function App() {
             <button className="btn ghost" onClick={signOut}>Sign out</button>
           </div>
 
-          {/* NEW: success message */}
           {notice && <p className="toast" role="status">{notice}</p>}
 
           <p className="muted">
@@ -159,12 +221,27 @@ export default function App() {
           {done.length === teachers.length && teachers.length > 0 && (
             <p className="success">All done. Thank you!</p>
           )}
+
+          <label>
+            Search teacher
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Type a teacher name"
+            />
+          </label>
+
+          {visibleTeachers.length === 0 && (
+            <p className="muted">No teacher found.</p>
+          )}
+
           <div className="grid">
-            {teachers.map((t) => {
+            {visibleTeachers.map((t) => {
               const finished = done.includes(t.id);
               return (
                 <div className="teacher" key={t.id}>
-                  <div className="avatar">{initials(t.teacher)}</div>
+                  <Avatar name={t.teacher} photoUrl={t.photoUrl} />
                   <div>
                     <strong>{t.teacher}</strong>
                     <div className="muted">{t.subject}</div>

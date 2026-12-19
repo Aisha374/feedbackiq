@@ -3,22 +3,36 @@ import pool from "../db.js";
 import crypto from "node:crypto";
 
 const router = Router();
+
 function makeKey(rollNo) {
   return crypto
     .createHmac("sha256", process.env.KEY_SECRET)
     .update(rollNo.trim().toLowerCase())
     .digest("hex");
 }
-// List of teacher + subject choices for the form
-router.get("/assignments", async (req, res) => {
+
+async function getClassId(classCode) {
+  const { rows } = await pool.query("SELECT id FROM classes WHERE code = $1", [
+    String(classCode ?? "").trim(),
+  ]);
+  return rows[0]?.id ?? null;
+}
+
+// List of teacher + subject choices for ONE class
+router.post("/assignments", async (req, res) => {
   try {
-    const { rows } = await pool.query(`
-      SELECT ta.id, t.name AS teacher, s.name AS subject
-      FROM teaching_assignments ta
-      JOIN teachers t ON t.id = ta.teacher_id
-      JOIN subjects s ON s.id = ta.subject_id
-      ORDER BY s.name, t.name
-    `);
+    const classId = await getClassId(req.body.classCode);
+    if (!classId) return res.status(403).json({ error: "Wrong class code" });
+
+    const { rows } = await pool.query(
+      `SELECT ta.id, t.name AS teacher, t.photo_url AS "photoUrl", s.name AS subject
+       FROM teaching_assignments ta
+       JOIN teachers t ON t.id = ta.teacher_id
+       JOIN subjects s ON s.id = ta.subject_id
+       WHERE ta.class_id = $1
+       ORDER BY s.name, t.name`,
+      [classId]
+    );
     res.json(rows);
   } catch (err) {
     console.error(err);
@@ -34,7 +48,8 @@ router.post("/", async (req, res) => {
     comment,
   } = req.body;
 
-  if (classCode?.trim() !== process.env.CLASS_CODE) {
+  const classId = await getClassId(classCode);
+  if (!classId) {
     return res.status(403).json({ error: "Wrong class code" });
   }
 
@@ -48,6 +63,15 @@ router.post("/", async (req, res) => {
   const submitterKey = makeKey(rollNo);
 
   try {
+    // the teacher must belong to this student's class
+    const own = await pool.query(
+      "SELECT 1 FROM teaching_assignments WHERE id = $1 AND class_id = $2",
+      [assignmentId, classId]
+    );
+    if (!own.rowCount) {
+      return res.status(400).json({ error: "Invalid teacher or subject" });
+    }
+
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
@@ -80,10 +104,12 @@ router.post("/", async (req, res) => {
     res.status(500).json({ error: "Something went wrong" });
   }
 });
+
 router.post("/status", async (req, res) => {
   const { classCode, rollNo } = req.body;
 
-  if (classCode !== process.env.CLASS_CODE) {
+  const classId = await getClassId(classCode);
+  if (!classId) {
     return res.status(403).json({ message: "Wrong class code" });
   }
   if (!rollNo || !rollNo.trim()) {
@@ -92,8 +118,11 @@ router.post("/status", async (req, res) => {
 
   try {
     const result = await pool.query(
-      "SELECT assignment_id FROM feedback_submissions WHERE submitter_key = $1",
-      [makeKey(rollNo)]
+      `SELECT fs.assignment_id
+       FROM feedback_submissions fs
+       JOIN teaching_assignments ta ON ta.id = fs.assignment_id
+       WHERE fs.submitter_key = $1 AND ta.class_id = $2`,
+      [makeKey(rollNo), classId]
     );
     res.json(result.rows.map((r) => r.assignment_id));
   } catch (err) {
@@ -101,4 +130,5 @@ router.post("/status", async (req, res) => {
     res.status(500).json({ message: "Server error" });
   }
 });
+
 export default router;
